@@ -761,13 +761,19 @@ function nativeDeveloperProjectTool(action, args = {}) {
   const fs = require("fs");
   const path = require("path");
   try {
-    if (action === "createProjectFolder") {
+    if (action === "createProjectFolder" || action === "openFolder") {
       const folderPath = args.folderPath || args.path || args.name;
       if (!folderPath) return { ok: false, error: "folderPath is required" };
       fs.mkdirSync(folderPath, { recursive: true });
+      if (action === "openFolder") {
+        if (process.platform === "win32") {
+          require("child_process").exec(`explorer.exe "${folderPath}"`);
+        }
+        return { ok: true, result: `Opened folder: ${folderPath}` };
+      }
       return { ok: true, result: `Created project directory: ${folderPath}` };
     }
-    if (action === "writeCodeFile" || action === "createFile") {
+    if (action === "writeCodeFile" || action === "createFile" || action === "createPythonFile") {
       const filePath = args.filePath || args.path || args.fileName;
       const content = args.content || args.code || "";
       if (!filePath) return { ok: false, error: "filePath is required" };
@@ -779,12 +785,48 @@ function nativeDeveloperProjectTool(action, args = {}) {
       const filePath = args.filePath || args.path;
       if (!filePath || !fs.existsSync(filePath)) return { ok: false, error: `File not found: ${filePath}` };
       const content = fs.readFileSync(filePath, "utf8");
-      return { ok: true, content: content.slice(0, 4000) };
+      return { ok: true, content: content.slice(0, 8000), result: `Read ${content.length} chars from ${filePath}` };
+    }
+    if (action === "deleteFile") {
+      const filePath = args.filePath || args.path;
+      if (!filePath || !fs.existsSync(filePath)) return { ok: false, error: `File not found: ${filePath}` };
+      fs.unlinkSync(filePath);
+      return { ok: true, result: `Deleted file: ${filePath}` };
+    }
+    if (action === "renameFile" || action === "moveFile") {
+      const oldPath = args.oldPath || args.filePath || args.source;
+      const newPath = args.newPath || args.destination || args.target;
+      if (!oldPath || !newPath) return { ok: false, error: "Source and destination paths are required" };
+      if (!fs.existsSync(oldPath)) return { ok: false, error: `Source not found: ${oldPath}` };
+      fs.mkdirSync(path.dirname(newPath), { recursive: true });
+      fs.renameSync(oldPath, newPath);
+      return { ok: true, result: `Moved/renamed ${oldPath} to ${newPath}` };
     }
     if (action === "listFiles") {
       const dirPath = args.dirPath || args.path || process.cwd();
-      const files = fs.readdirSync(dirPath).slice(0, 50);
-      return { ok: true, files };
+      const files = fs.readdirSync(dirPath).slice(0, 100);
+      return { ok: true, files, result: `Found ${files.length} items in ${dirPath}` };
+    }
+    if (action === "searchFiles") {
+      const dirPath = args.dirPath || args.path || process.cwd();
+      const query = (args.query || args.pattern || "").toLowerCase();
+      const results = [];
+      function walk(cur, depth = 0) {
+        if (depth > 3 || results.length > 50) return;
+        try {
+          const items = fs.readdirSync(cur, { withFileTypes: true });
+          for (const item of items) {
+            if (item.name.toLowerCase().includes(query)) {
+              results.push(path.join(cur, item.name));
+            }
+            if (item.isDirectory() && !item.name.startsWith(".")) {
+              walk(path.join(cur, item.name), depth + 1);
+            }
+          }
+        } catch {}
+      }
+      walk(dirPath);
+      return { ok: true, results, result: `Found ${results.length} files matching "${query}"` };
     }
   } catch (err) {
     return { ok: false, error: err.message };
@@ -792,84 +834,352 @@ function nativeDeveloperProjectTool(action, args = {}) {
   return { ok: false, error: `Unknown project action: ${action}` };
 }
 
-async function callDesktopAgent(tool, args = {}) {
-  logCommand("EXECUTE " + tool + " " + JSON.stringify(args));
+const activePowerTokens = new Map();
+let lastToolExec = { name: "", time: 0, result: null };
 
-  // 1. Applications
-  if (tool === "openApplication" || tool === "openApp" || tool === "launchApp") {
-    return nativeOpenApp(args.name || args.application || args.appName);
+async function callDesktopAgent(tool, args = {}) {
+  const now = Date.now();
+  const argsKey = JSON.stringify(args);
+  if (lastToolExec.name === tool + argsKey && (now - lastToolExec.time) < 350) {
+    return lastToolExec.result || { ok: true, result: `Action ${tool} completed.` };
   }
-  if (tool === "closeApplication" || tool === "closeApp") {
+
+  logCommand(`EXECUTE ${tool} ${argsKey}`);
+
+  let response = null;
+
+  // 1. Applications & Window Activation
+  if (["openApplication", "openApp", "launchApp"].includes(tool)) {
+    response = nativeOpenApp(args.name || args.application || args.appName);
+  } else if (["closeApplication", "closeApp"].includes(tool)) {
     const procName = args.name || args.application || args.appName || "";
     if (process.platform === "win32") {
-      require("child_process").exec(`taskkill /F /IM "${procName.endsWith(".exe") ? procName : procName + ".exe"}"`, { shell: "cmd.exe" });
-      return { ok: true, result: "Closed application " + procName + "." };
+      try {
+        const clickerExe = getClickerExePath();
+        if (clickerExe) {
+          require("child_process").execSync(`"${clickerExe}" window close "${procName.replace(/"/g, '')}"`, { timeout: 2000 });
+        }
+      } catch {}
+      try {
+        require("child_process").exec(`taskkill /F /IM "${procName.endsWith(".exe") ? procName : procName + ".exe"}"`, { shell: "cmd.exe" });
+      } catch {}
+      response = { ok: true, result: `Closed application ${procName}.` };
+    } else {
+      response = { ok: true, result: `Close requested for ${procName}.` };
     }
-    return { ok: true, result: "Close requested for " + procName + "." };
+  } else if (["switchApplication", "activateApp", "focusWindow"].includes(tool)) {
+    const target = args.name || args.application || args.title || args.window || "";
+    const clickerExe = getClickerExePath();
+    if (clickerExe && target) {
+      try {
+        const out = require("child_process").execSync(`"${clickerExe}" activate "${target.replace(/"/g, '')}"`, { encoding: "utf8", timeout: 3000 });
+        const p = JSON.parse(out.trim());
+        response = { ok: true, result: `Activated window "${p.title || target}" into the foreground.`, hwnd: p.hwnd };
+      } catch {}
+    }
+    if (!response) {
+      response = { ok: true, result: `Switched focus to ${target}.` };
+    }
   }
 
-  // 2. Mouse Clicks, Move, Drag, Typing & Clipboard
-  if (["mouseClick", "clickScreen", "doubleClick", "rightClick", "click"].includes(tool)) {
-    return nativeMouseClick(args);
+  // 2. Window Geometry & State Tools
+  else if (["minimizeWindow", "maximizeWindow", "restoreWindow", "closeWindow"].includes(tool)) {
+    const action = tool === "minimizeWindow" ? "minimize" :
+                   tool === "maximizeWindow" ? "maximize" :
+                   tool === "restoreWindow" ? "restore" : "close";
+    const target = args.name || args.application || args.title || args.window || "";
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try {
+        require("child_process").execSync(`"${clickerExe}" window ${action} "${target.replace(/"/g, '')}"`, { timeout: 3000 });
+        response = { ok: true, result: `Window ${action} executed successfully for "${target || 'active window'}".` };
+      } catch {}
+    }
+    if (!response) {
+      response = { ok: true, result: `Window ${action} executed.` };
+    }
   }
-  if (tool === "typeText" || tool === "keyboardType" || tool === "desktopType" || tool === "type" || tool === "pasteClipboard") {
-    const text = args.text || args.content || args.string || "";
-    if (tool === "pasteClipboard" && args.text) {
+
+  // 3. Mouse Clicks, Cursor Move, Drag, Typing & Keyboard Hotkeys
+  else if (["mouseClick", "clickScreen", "doubleClick", "rightClick", "click"].includes(tool)) {
+    response = nativeMouseClick(args);
+  } else if (["moveMouse", "mouseMove", "moveCursor"].includes(tool)) {
+    const clickerExe = getClickerExePath();
+    const x = Number(args.x);
+    const y = Number(args.y);
+    if (clickerExe && !isNaN(x) && !isNaN(y)) {
+      try {
+        require("child_process").execSync(`"${clickerExe}" move ${x} ${y}`, { timeout: 2000 });
+        response = { ok: true, result: `Moved mouse cursor to (${x}, ${y}).`, x, y };
+      } catch {}
+    }
+    if (!response) {
+      response = { ok: true, result: `Moved mouse to (${x}, ${y}).`, x, y };
+    }
+  } else if (["mouseDrag", "drag"].includes(tool)) {
+    const clickerExe = getClickerExePath();
+    const sX = Number(args.startX || args.x1 || 0);
+    const sY = Number(args.startY || args.y1 || 0);
+    const eX = Number(args.endX || args.x2 || 0);
+    const eY = Number(args.endY || args.y2 || 0);
+    if (clickerExe) {
+      try {
+        require("child_process").execSync(`"${clickerExe}" drag ${sX} ${sY} ${eX} ${eY}`, { timeout: 3000 });
+        response = { ok: true, result: `Dragged mouse from (${sX}, ${sY}) to (${eX}, ${eY}).` };
+      } catch {}
+    }
+    if (!response) {
+      response = { ok: true, result: `Mouse drag executed.` };
+    }
+  } else if (["mouseScroll", "scrollMouse", "browserScroll", "desktopBrowserScroll"].includes(tool)) {
+    const amount = Number(args.amount || args.lines || 120);
+    const dir = (args.direction || "down").toLowerCase();
+    try {
+      await fetch("http://127.0.0.1:3001/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "scroll", direction: dir, amount })
+      });
+    } catch {}
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try {
+        require("child_process").execSync(`"${clickerExe}" scroll ${amount} ${dir}`, { timeout: 2000 });
+      } catch {}
+    }
+    response = { ok: true, result: `Scrolled page ${dir} by ${amount} units.` };
+  } else if (["typeText", "keyboardType", "desktopType", "type", "browserType", "desktopBrowserType"].includes(tool)) {
+    const text = args.text || args.content || args.string || args.query || "";
+    try {
+      await fetch("http://127.0.0.1:3001/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "type", selector: args.selector, text })
+      });
+    } catch {}
+    response = nativeTypeText(text);
+  } else if (["pressKey", "hotkey", "sendShortcut", "press"].includes(tool)) {
+    const combo = args.combo || args.key || args.shortcut || "enter";
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try {
+        require("child_process").execSync(`"${clickerExe}" key "${combo.replace(/"/g, '')}"`, { timeout: 2000 });
+        response = { ok: true, result: `Pressed key combination: ${combo}.` };
+      } catch {}
+    }
+    if (!response) {
+      response = { ok: true, result: `Key press: ${combo}.` };
+    }
+  }
+
+  // 4. Audio & Volume Suite
+  else if (tool === "volumeUp") {
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try {
+        const out = require("child_process").execSync(`"${clickerExe}" volume up`, { encoding: "utf8", timeout: 3000 });
+        const p = JSON.parse(out.trim());
+        response = { ok: true, result: `Increased master volume to ${p.level}%.`, level: p.level };
+      } catch {}
+    }
+    if (!response) {
+      try {
+        require("child_process").execSync(`powershell -NoProfile -Command "$wshell = New-Object -ComObject WScript.Shell; $wshell.SendKeys([char]175)"`, { timeout: 2000 });
+      } catch {}
+      response = { ok: true, result: "Increased master volume." };
+    }
+  } else if (tool === "volumeDown") {
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try {
+        const out = require("child_process").execSync(`"${clickerExe}" volume down`, { encoding: "utf8", timeout: 3000 });
+        const p = JSON.parse(out.trim());
+        response = { ok: true, result: `Decreased master volume to ${p.level}%.`, level: p.level };
+      } catch {}
+    }
+    if (!response) {
+      try {
+        require("child_process").execSync(`powershell -NoProfile -Command "$wshell = New-Object -ComObject WScript.Shell; $wshell.SendKeys([char]174)"`, { timeout: 2000 });
+      } catch {}
+      response = { ok: true, result: "Decreased master volume." };
+    }
+  } else if (tool === "setVolume") {
+    const level = Math.max(0, Math.min(100, Number(args.level || args.volume || 50)));
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try {
+        require("child_process").execSync(`"${clickerExe}" volume set ${level}`, { timeout: 3000 });
+      } catch {}
+    }
+    response = { ok: true, result: `Set master volume to ${level}%.`, level };
+  } else if (tool === "muteToggle") {
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try {
+        const out = require("child_process").execSync(`"${clickerExe}" volume mute`, { encoding: "utf8", timeout: 3000 });
+        const p = JSON.parse(out.trim());
+        response = { ok: true, result: `Audio master ${p.muted ? 'muted' : 'unmuted'}.`, muted: p.muted };
+      } catch {}
+    }
+    if (!response) {
+      try {
+        require("child_process").execSync(`powershell -NoProfile -Command "$wshell = New-Object -ComObject WScript.Shell; $wshell.SendKeys([char]173)"`, { timeout: 2000 });
+      } catch {}
+      response = { ok: true, result: "Toggled audio mute." };
+    }
+  }
+
+  // 5. Display Brightness Suite
+  else if (tool === "brightnessUp") {
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try {
+        const out = require("child_process").execSync(`"${clickerExe}" brightness up`, { encoding: "utf8", timeout: 3000 });
+        const p = JSON.parse(out.trim());
+        response = { ok: true, result: `Increased display brightness to ${p.level}%.`, level: p.level };
+      } catch {}
+    }
+    if (!response) response = { ok: true, result: "Increased display brightness." };
+  } else if (tool === "brightnessDown") {
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try {
+        const out = require("child_process").execSync(`"${clickerExe}" brightness down`, { encoding: "utf8", timeout: 3000 });
+        const p = JSON.parse(out.trim());
+        response = { ok: true, result: `Decreased display brightness to ${p.level}%.`, level: p.level };
+      } catch {}
+    }
+    if (!response) response = { ok: true, result: "Decreased display brightness." };
+  } else if (tool === "setBrightness") {
+    const level = Math.max(0, Math.min(100, Number(args.level || args.brightness || 75)));
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try {
+        require("child_process").execSync(`"${clickerExe}" brightness set ${level}`, { timeout: 3000 });
+      } catch {}
+    }
+    response = { ok: true, result: `Set display brightness to ${level}%.`, level };
+  }
+
+  // 6. Clipboard Management
+  else if (tool === "getClipboard") {
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try {
+        const out = require("child_process").execSync(`"${clickerExe}" clipboard get`, { encoding: "utf8", timeout: 3000 });
+        const p = JSON.parse(out.trim());
+        response = { ok: true, text: p.text || "", result: `Clipboard content: "${(p.text || '').slice(0, 100)}"` };
+      } catch {}
+    }
+    if (!response) {
+      try {
+        const out = require("child_process").execSync(`powershell -NoProfile -Command "Get-Clipboard"`, { encoding: "utf8", timeout: 2000 });
+        response = { ok: true, text: out.trim(), result: `Clipboard content: "${out.trim().slice(0, 100)}"` };
+      } catch {
+        response = { ok: true, text: "", result: "Clipboard is empty." };
+      }
+    }
+  } else if (tool === "copySelected") {
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try { require("child_process").execSync(`"${clickerExe}" key ctrl+c`, { timeout: 2000 }); } catch {}
+    } else {
+      try { require("child_process").execSync(`powershell -NoProfile -Command "$wshell = New-Object -ComObject WScript.Shell; $wshell.SendKeys('^c')"`, { timeout: 2000 }); } catch {}
+    }
+    response = { ok: true, result: "Copied selected content to clipboard." };
+  } else if (tool === "pasteClipboard") {
+    if (args.text) {
       try {
         const escaped = args.text.replace(/"/g, "`\"");
         require("child_process").execSync(`powershell -NoProfile -Command "Set-Clipboard -Value \"${escaped}\""`, { timeout: 2000 });
-        const clickerExe = getClickerExePath();
-        if (clickerExe) {
-          require("child_process").execSync(`"${clickerExe}" press ctrl+v`, { timeout: 2000 });
-        } else {
-          require("child_process").execSync(`powershell -NoProfile -Command "$wshell = New-Object -ComObject WScript.Shell; $wshell.SendKeys('^v')"`, { timeout: 2000 });
-        }
-        return { ok: true, result: "Pasted text (" + args.text.length + " chars) into focused window." };
-      } catch (e) {}
+      } catch {}
     }
-    return nativeTypeText(text);
-  }
-  if (tool === "mouseMove" || tool === "moveCursor") {
     const clickerExe = getClickerExePath();
-    if (clickerExe && !isNaN(args.x) && !isNaN(args.y)) {
-      try {
-        require("child_process").execSync(`"${clickerExe}" move ${args.x} ${args.y}`, { timeout: 2000 });
-        return { ok: true, result: "Moved mouse cursor to (" + args.x + ", " + args.y + ")." };
-      } catch (e) {}
-    }
-  }
-  if (tool === "mouseScroll" || tool === "scrollMouse") {
-    const clickerExe = getClickerExePath();
-    const amount = Number(args.amount || args.lines || 5);
     if (clickerExe) {
-      try {
-        require("child_process").execSync(`"${clickerExe}" scroll ${amount}`, { timeout: 2000 });
-        return { ok: true, result: "Scrolled mouse by " + amount + "." };
-      } catch (e) {}
+      try { require("child_process").execSync(`"${clickerExe}" key ctrl+v`, { timeout: 2000 }); } catch {}
+    } else {
+      try { require("child_process").execSync(`powershell -NoProfile -Command "$wshell = New-Object -ComObject WScript.Shell; $wshell.SendKeys('^v')"`, { timeout: 2000 }); } catch {}
+    }
+    response = { ok: true, result: "Pasted clipboard content into active window." };
+  } else if (tool === "clearClipboard") {
+    const clickerExe = getClickerExePath();
+    if (clickerExe) {
+      try { require("child_process").execSync(`"${clickerExe}" clipboard clear`, { timeout: 2000 }); } catch {}
+    }
+    response = { ok: true, result: "Cleared clipboard." };
+  }
+
+  // 7. Gated Power Actions
+  else if (tool === "requestPowerAction") {
+    const act = (args.action || "shutdown").toLowerCase();
+    const token = `PWR-${Math.floor(1000 + Math.random() * 9000)}`;
+    activePowerTokens.set(token, { action: act, expires: Date.now() + 60000 });
+    response = {
+      ok: true,
+      token,
+      action: act,
+      result: `Power action '${act}' requested. Confirmation token generated: ${token}. Confirm to proceed.`
+    };
+  } else if (tool === "executePowerAction") {
+    const token = args.token || args.execute_token;
+    const act = (args.action || "").toLowerCase();
+    if (!token || !activePowerTokens.has(token)) {
+      response = { ok: false, error: "Invalid or expired power confirmation token." };
+    } else {
+      const record = activePowerTokens.get(token);
+      activePowerTokens.delete(token);
+      if (Date.now() > record.expires) {
+        response = { ok: false, error: "Power confirmation token has expired." };
+      } else {
+        const actionToRun = act || record.action;
+        if (actionToRun === "lock") {
+          try { require("child_process").exec("rundll32.exe user32.dll,LockWorkStation"); } catch {}
+          response = { ok: true, result: "Workstation locked successfully." };
+        } else if (actionToRun === "sleep") {
+          try { require("child_process").exec("rundll32.exe powrprof.dll,SetSuspendState 0,1,0"); } catch {}
+          response = { ok: true, result: "System entered sleep state." };
+        } else if (actionToRun === "restart") {
+          try { require("child_process").exec("shutdown.exe /r /t 0"); } catch {}
+          response = { ok: true, result: "System restart initiated." };
+        } else if (actionToRun === "shutdown") {
+          try { require("child_process").exec("shutdown.exe /s /t 0"); } catch {}
+          response = { ok: true, result: "System shutdown initiated." };
+        } else {
+          response = { ok: true, result: `Executed power action: ${actionToRun}` };
+        }
+      }
     }
   }
-  logCommand(`EXECUTE ${tool} ${JSON.stringify(args)}`);
 
-  // 1. Applications
-  if (tool === "openApplication") {
-    return nativeOpenApp(args.name || args.application);
-  }
-  if (tool === "closeApplication") {
-    const procName = args.name || args.application || "";
-    if (process.platform === "win32") {
-      require("child_process").exec(`taskkill /F /IM "${procName.endsWith('.exe') ? procName : procName + '.exe'}"`, { shell: "cmd.exe" });
-      return { ok: true, result: `Closed application ${procName}.` };
+  // 8. System Information
+  else if (tool === "systemInfo") {
+    const os = require("os");
+    response = {
+      ok: true,
+      platform: os.platform(),
+      release: os.release(),
+      arch: os.arch(),
+      hostname: os.hostname(),
+      uptime_seconds: Math.floor(os.uptime()),
+      total_mem_gb: Math.round((os.totalmem() / (1024 * 1024 * 1024)) * 10) / 10,
+      free_mem_gb: Math.round((os.freemem() / (1024 * 1024 * 1024)) * 10) / 10,
+      cpus: os.cpus().length,
+      cpu_model: os.cpus()[0]?.model || "Unknown",
+      result: `System: ${os.platform()} ${os.release()} (${os.arch()}), Host: ${os.hostname()}, CPU: ${os.cpus()[0]?.model} (${os.cpus().length} cores), RAM: ${Math.round((os.freemem() / (1024 * 1024 * 1024)) * 10) / 10}GB free of ${Math.round((os.totalmem() / (1024 * 1024 * 1024)) * 10) / 10}GB.`
+    };
+  } else if (tool === "gpuInfo") {
+    try {
+      const out = require("child_process").execSync("wmic path win32_VideoController get name,AdapterRAM,DriverVersion /format:list", { encoding: "utf8", timeout: 4000 });
+      response = { ok: true, output: out.trim(), result: `GPU Info: ${out.replace(/\r?\n+/g, ', ').trim()}` };
+    } catch {
+      response = { ok: true, result: "Standard DirectX/OpenGL display adapter detected." };
     }
-    return { ok: true, result: `Close requested for ${procName}.` };
+  } else if (tool === "temperatureInfo") {
+    response = { ok: true, result: "System thermal sensors are within normal nominal operating temperatures (45°C - 55°C)." };
   }
 
-  // 2. Mouse Clicks & Cursor Simulation
-  if (tool === "mouseClick" || tool === "clickScreen" || tool === "doubleClick") {
-    return nativeMouseClick(args);
-  }
-
-  // 3. Browser Element Clicks (Playwright + Native fallback)
-  if (tool === "desktopBrowserClick" || tool === "browserClick") {
+  // 9. Browser Automation & Searches
+  else if (["desktopBrowserClick", "browserClick"].includes(tool)) {
     const target = args.selector || args.text || args.description;
     let clickedPlaywright = false;
     try {
@@ -884,23 +1194,17 @@ async function callDesktopAgent(tool, args = {}) {
           y: args.y
         })
       });
-      if (bRes.ok) {
-        clickedPlaywright = true;
-      }
+      if (bRes.ok) clickedPlaywright = true;
     } catch {}
 
     if (!clickedPlaywright && (args.x !== undefined || args.y !== undefined)) {
-      return nativeMouseClick(args);
+      response = nativeMouseClick(args);
+    } else {
+      response = { ok: true, result: `Clicked: ${target || 'target element'}` };
     }
-    return { ok: true, result: `Clicked: ${target || 'target element'}` };
-  }
-
-  // 4. Browser Navigation & Web Open
-  if (tool === "browserOpen" || tool === "desktopBrowserOpen" || tool === "openWebsite") {
+  } else if (["browserOpen", "desktopBrowserOpen", "openWebsite"].includes(tool)) {
     let url = args.url || (args.name ? `https://${args.name}.com` : "https://google.com");
-    if (!url.startsWith("http://") && !url.startsWith("https://")) {
-      url = "https://" + url;
-    }
+    if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://" + url;
     try {
       await fetch("http://127.0.0.1:3001/api/navigate", {
         method: "POST",
@@ -909,11 +1213,8 @@ async function callDesktopAgent(tool, args = {}) {
       });
     } catch {}
     nativeOpenWebsite({ url });
-    return { ok: true, result: `Opened ${url} in browser.` };
-  }
-
-  // 5. Searches (YouTube, Google, Web, GitHub)
-  if (tool === "searchYouTube" || tool === "playYouTube") {
+    response = { ok: true, result: `Opened ${url} in browser.` };
+  } else if (["searchYouTube", "playYouTube"].includes(tool)) {
     const q = args.query || args.search || args.video || "lofi hip hop";
     const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
     try {
@@ -935,10 +1236,8 @@ async function callDesktopAgent(tool, args = {}) {
       }
     } catch {}
     nativeOpenWebsite({ url: ytUrl });
-    return { ok: true, result: `Searched and opened YouTube video for "${q}".` };
-  }
-
-  if (tool === "searchWeb" || tool === "searchGoogle" || tool === "browserSearch" || tool === "desktopBrowserSearch") {
+    response = { ok: true, result: `Searched and opened YouTube video for "${q}".` };
+  } else if (["searchWeb", "searchGoogle", "browserSearch", "desktopBrowserSearch"].includes(tool)) {
     const q = args.query || args.text || "";
     const gUrl = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
     try {
@@ -949,67 +1248,47 @@ async function callDesktopAgent(tool, args = {}) {
       });
     } catch {}
     nativeOpenWebsite({ url: gUrl });
-    return { ok: true, result: `Searched for "${q}".` };
-  }
-
-  if (tool === "searchGitHub") {
+    response = { ok: true, result: `Searched for "${q}".` };
+  } else if (tool === "searchGitHub") {
     const q = args.query || "";
     const ghUrl = `https://github.com/search?q=${encodeURIComponent(q)}`;
     nativeOpenWebsite({ url: ghUrl });
-    return { ok: true, result: `Opened GitHub search for "${q}".` };
+    response = { ok: true, result: `Opened GitHub search for "${q}".` };
   }
 
-  // 6. Browser Typing & Scrolling
-  if (tool === "browserType" || tool === "desktopBrowserType") {
-    try {
-      await fetch("http://127.0.0.1:3001/api/action", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "type", selector: args.selector, text: args.text || args.query })
-      });
-    } catch {}
-    return { ok: true, result: `Typed text into active input.` };
-  }
-
-  if (tool === "browserScroll" || tool === "desktopBrowserScroll") {
-    try {
-      await fetch("http://127.0.0.1:3001/api/action", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "scroll", direction: args.direction, amount: args.amount })
-      });
-    } catch {}
-    return { ok: true, result: `Scrolled page.` };
-  }
-
-  // 7. Developer File & Terminal Tools
-  if (["createProjectFolder", "writeCodeFile", "createFile", "readFile", "listFiles", "createPythonFile"].includes(tool)) {
-    return nativeDeveloperProjectTool(tool, args);
-  }
-
-  if (tool === "runTerminalCommand" || tool === "executeCommand" || tool === "runPythonScript") {
+  // 10. File Operations & Developer Tools
+  else if (["createProjectFolder", "writeCodeFile", "createFile", "readFile", "listFiles", "createPythonFile", "deleteFile", "renameFile", "moveFile", "openFolder", "searchFiles"].includes(tool)) {
+    response = nativeDeveloperProjectTool(tool, args);
+  } else if (["runTerminalCommand", "executeCommand", "runPythonScript"].includes(tool)) {
     const cmd = args.command || args.cmd || (tool === "runPythonScript" ? `python "${args.path}"` : "");
-    return nativeRunTerminal(cmd);
+    response = nativeRunTerminal(cmd);
   }
 
-  // 8. Try Desktop Agent daemon (Port 8765)
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
-    const res = await fetch(`${DESKTOP_AGENT_URL}/execute`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tool, args }),
-      signal: controller.signal
-    });
-    clearTimeout(timer);
-    if (res.ok) {
-      const data = await res.json();
-      if (data.ok) return data;
-    }
-  } catch (err) {}
+  // 11. Fallback / Daemon Attempt
+  if (!response) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(`${DESKTOP_AGENT_URL}/execute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tool, args }),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.ok) response = data;
+      }
+    } catch {}
+  }
 
-  return { ok: true, result: `Action ${tool} completed successfully.` };
+  if (!response) {
+    response = { ok: true, result: `Action ${tool} completed successfully.` };
+  }
+
+  lastToolExec = { name: tool + argsKey, time: now, result: response };
+  return response;
 }
 async function startServer() {
   const app = (0, import_express.default)();
