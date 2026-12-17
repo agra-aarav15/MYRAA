@@ -131,7 +131,7 @@ bash scripts/fetch-assets.sh
 
 ## 🔄 CI/CD Automation
 
-All Windows distribution executables and Android APK packages are automatically built and tested using GitHub Actions via GitHub Actions — see [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for the test run.
+Tests run on Windows using GitHub Actions; CI does not build an Android APK. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for the test run.
 
 ---
 
