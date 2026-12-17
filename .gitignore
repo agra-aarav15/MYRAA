@@ -38,3 +38,10 @@ token.txt
 
 myraa-agent.spec
 *.spec
+
+# Build output is produced by `npm run build` / electron-builder, never committed
+build/
+dist/
+
+# Character model + textures ship as a release asset, not in git (see README: 3D Character Assets)
+assets/characters/evelyn/

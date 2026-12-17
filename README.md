@@ -106,9 +106,32 @@ Direct release packages for Windows and Android are available on [GitHub Release
 
 ---
 
+## 🧍 3D Character Assets
+
+The Evelyn character model (`model.pmx`) and its textures are too large for the git
+history, so they ship as a release asset instead:
+
+**Download:** [myraa-evelyn-character.zip](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/myraa-evelyn-character.zip) (9 MB)
+
+Unzip it so the tree looks like this, then start MYRAA as usual:
+
+```
+assets/characters/evelyn/model.pmx
+assets/characters/evelyn/textures.json
+assets/characters/evelyn/textures/tex_0.png ...
+```
+
+On a fresh clone you can fetch it in one step:
+
+```bash
+bash scripts/fetch-assets.sh
+```
+
+---
+
 ## 🔄 CI/CD Automation
 
-All Windows distribution executables and Android APK packages are automatically built and tested using GitHub Actions via [`.github/workflows/build-release.yml`](.github/workflows/build-release.yml).
+All Windows distribution executables and Android APK packages are automatically built and tested using GitHub Actions via GitHub Actions — see [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for the test run.
 
 ---
 

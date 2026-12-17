@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Fetch the 3D character assets
+        shell: bash
+        run: bash scripts/fetch-assets.sh
+
+      - name: Run the myraa-core tests
+        shell: bash
+        run: |
+          set -e
+          for t in $(git ls-files 'myraa-core/**/*.test.js'); do
+            echo "::group::$t"
+            node "$t"
+            echo "::endgroup::"
+          done
