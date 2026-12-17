@@ -22,9 +22,12 @@ jobs:
 
       - name: Run the myraa-core tests
         shell: bash
+        env:
+          # the coding agent test scaffolds a sample project; keep it off the runner's system drive
+          MYRAA_TEST_ROOT: ${{ runner.temp }}\myraa-test-project
         run: |
           set -e
-          for t in $(git ls-files 'myraa-core/**/*.test.js'); do
+          for t in $(git ls-files '*.test.js'); do
             echo "::group::$t"
             node "$t"
             echo "::endgroup::"

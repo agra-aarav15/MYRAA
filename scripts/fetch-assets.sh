@@ -15,6 +15,13 @@ mkdir -p "$DEST"
 TMP="$(mktemp -d)"
 echo "Downloading $URL"
 curl -fsSL -o "$TMP/evelyn.zip" "$URL"
-unzip -q -o "$TMP/evelyn.zip" -d "$DEST"
+
+# unzip is not installed on GitHub's Windows runners, so fall back to Python.
+if command -v unzip >/dev/null 2>&1; then
+  unzip -q -o "$TMP/evelyn.zip" -d "$DEST"
+else
+  python -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$TMP/evelyn.zip" "$DEST"
+fi
+
 rm -rf "$TMP"
 echo "Character assets unpacked into $DEST/evelyn"

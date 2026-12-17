@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import { CodingAgent } from './coding.js';
 import { registry, Permission } from '../tools/registry.js';
 
-const TEST_ROOT = 'F:\\myraa-test-project';
+const TEST_ROOT = process.env.MYRAA_TEST_ROOT || 'F:\\myraa-test-project';
 const TEST_FILE = path.join(TEST_ROOT, 'hello.txt');
 const TEST_CODE_FILE = path.join(TEST_ROOT, 'index.js');
 const TEST_CONTENT = 'Hello Myraa Coding Agent — verification test ' + new Date().toISOString();
