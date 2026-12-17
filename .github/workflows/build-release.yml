@@ -116,85 +116,9 @@ jobs:
             release_dist/SHA256SUMS-windows.txt
           if-no-files-found: error
 
-  build-android:
-    name: Build Android Companion APK
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v5
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Sync Web Assets to Android
-        run: |
-          mkdir -p android/app/src/main/assets
-          cp -r dist/* android/app/src/main/assets/
-          if [ -f icon.png ]; then cp icon.png android/app/src/main/assets/icon.png; fi
-          if [ -f icon.ico ]; then cp icon.ico android/app/src/main/assets/favicon.ico; fi
-          rm -f android/app/src/main/assets/agent/clicker.exe android/app/src/main/assets/clicker.exe
-          if [ ! -f android/app/src/main/assets/index.html ]; then echo "FATAL: dist web bundle missing index.html"; exit 1; fi
-
-      - name: Compile Standalone Android APK
-        run: |
-          mkdir -p android_dist
-          echo "Compiling standalone APK via Android SDK build-tools..."
-          BUILD_TOOLS_DIR=$(find $ANDROID_HOME/build-tools -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
-          PLATFORM_JAR=$(find $ANDROID_HOME/platforms -name "android.jar" | sort -V | tail -n 1)
-          echo "Using Build Tools: $BUILD_TOOLS_DIR, Platform: $PLATFORM_JAR"
-
-          mkdir -p apk_scratch/compiled_res apk_scratch/gen apk_scratch/classes apk_scratch/dex
-          $BUILD_TOOLS_DIR/aapt2 compile --dir android/app/src/main/res -o apk_scratch/compiled_res/res.zip
-          $BUILD_TOOLS_DIR/aapt2 link -I $PLATFORM_JAR --manifest android/app/src/main/AndroidManifest.xml -A android/app/src/main/assets -o apk_scratch/unaligned.apk --java apk_scratch/gen apk_scratch/compiled_res/res.zip --auto-add-overlay
-
-          javac --release 8 -cp $PLATFORM_JAR -d apk_scratch/classes apk_scratch/gen/com/example/myraa/R.java android/app/src/main/java/com/example/myraa/MainActivity.java
-          java -cp $BUILD_TOOLS_DIR/lib/d8.jar com.android.tools.r8.D8 --lib $PLATFORM_JAR --output apk_scratch/dex $(find apk_scratch/classes -name "*.class")
-
-          jar -uf apk_scratch/unaligned.apk -C apk_scratch/dex classes.dex
-          $BUILD_TOOLS_DIR/zipalign -v -p 4 apk_scratch/unaligned.apk apk_scratch/aligned.apk
-          echo "✅ APK assembled (unsigned) — next step signs it."
-
-      - name: Sign APK (persistent release keystore)
-        env:
-          MYRAA_KEYSTORE_BASE64: ${{ secrets.MYRAA_KEYSTORE_BASE64 }}
-          MYRAA_KEYSTORE_PASS: ${{ secrets.MYRAA_KEYSTORE_PASS }}
-        run: |
-          BUILD_TOOLS_DIR=$(find $ANDROID_HOME/build-tools -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
-          if [ -n "$MYRAA_KEYSTORE_BASE64" ] && [ -n "$MYRAA_KEYSTORE_PASS" ]; then
-            echo "$MYRAA_KEYSTORE_BASE64" | base64 -d > apk_scratch/release.keystore
-            KS_FILE=apk_scratch/release.keystore
-            KS_ALIAS=myraa
-            KS_PASS="pass:$MYRAA_KEYSTORE_PASS"
-            KEY_PASS="pass:$MYRAA_KEYSTORE_PASS"
-            echo "Signing with the persistent MYRAA release keystore (updates will install over previous versions)."
-          else
-            echo "WARNING: MYRAA_KEYSTORE_BASE64 / MYRAA_KEYSTORE_PASS secrets are not configured!"
-            echo "Falling back to an EPHEMERAL keystore — this APK will NOT install over a previously released one."
-            keytool -genkeypair -v -keystore apk_scratch/ephemeral.keystore -alias myraa -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MYRAA, O=Aarav, C=IN"
-            KS_FILE=apk_scratch/ephemeral.keystore
-            KS_ALIAS=myraa
-            KS_PASS=pass:android
-            KEY_PASS=pass:android
-          fi
-          java -jar "$BUILD_TOOLS_DIR/lib/apksigner.jar" sign --ks "$KS_FILE" --ks-pass "$KS_PASS" --ks-key-alias "$KS_ALIAS" --key-pass "$KEY_PASS" --out android_dist/MYRAA.apk apk_scratch/aligned.apk
-          echo "✅ Successfully built standalone MYRAA.apk!"
-
-      - name: Upload Android Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-artifact
-          path: android_dist/MYRAA.apk
-          if-no-files-found: error
-
   publish-release:
     name: Publish GitHub Release
-    needs: [build-windows, build-android]
+    needs: [build-windows]
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -210,16 +134,10 @@ jobs:
           name: windows-artifacts
           path: release_files
 
-      - name: Download Android Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: android-artifact
-          path: release_files
-
       - name: Generate Consolidated Checksums
         run: |
           cd release_files
-          sha256sum MYRAA-* MYRAA.apk > SHA256SUMS.txt
+          sha256sum MYRAA-* > SHA256SUMS.txt
           cp SHA256SUMS.txt checksums.sha256
           echo "Generated SHA256 Checksums:"
           cat SHA256SUMS.txt
@@ -235,7 +153,6 @@ jobs:
             release_files/MYRAA-Setup-*.exe
             release_files/MYRAA-Portable-*.exe
             release_files/MYRAA-*-Windows-Universal-Portable.zip
-            release_files/MYRAA.apk
             release_files/SHA256SUMS.txt
             release_files/checksums.sha256
           body: |
@@ -246,7 +163,6 @@ jobs:
             - **`MYRAA-Setup-${{ env.VERSION }}.exe`**: Full Windows NSIS installer with desktop shortcut & uninstaller.
             - **`MYRAA-Portable-${{ env.VERSION }}.exe`**: Single-file standalone zero-install executable.
             - **`MYRAA-v${{ env.VERSION }}-Windows-Universal-Portable.zip`**: Universal portable distribution folder archive (includes the native clicker engine).
-            - **`MYRAA.apk`**: Standalone Android mobile companion application with internal server engine & full phone controls.
             - **`SHA256SUMS.txt`**: Cryptographic SHA256 verification checksums for all release binaries.
 
             ---
