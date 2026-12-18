@@ -8,7 +8,7 @@
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
-    "test": "node myraa-core/tests/final-integration.test.js",
+    "test": "node myraa-core/tests/final-integration.test.js && node markli-bridge/bridge.test.js",
     "fetch-assets": "bash scripts/fetch-assets.sh"
   },
   "dependencies": {
