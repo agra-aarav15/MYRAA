@@ -9,16 +9,16 @@
 
 ---
 
-## 📥 Downloads (Latest Release v1.0.0)
+## 📥 Downloads (Latest Release v1.5.0)
 
-Direct release packages for Windows and Android are available on [GitHub Releases v1.0.0](https://github.com/agra-aarav15/MYRAA/releases/tag/v1.0.0):
+Windows release packages are available on [GitHub Releases v1.5.0](https://github.com/agra-aarav15/MYRAA/releases/tag/v1.5.0). The Android APK and character model are v1.0.0 assets.
 
 | Distribution File | Platform | Description | Download Link |
 | :--- | :--- | :--- | :--- |
-| **`MYRAA-Setup-1.0.0.exe`** | Windows 10/11 | Full NSIS Windows Installer with Desktop Shortcut & Uninstaller | [⬇️ Download Setup EXE](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/MYRAA-Setup-1.0.0.exe) |
-| **`MYRAA-Portable-1.0.0.exe`** | Windows 10/11 | Standalone Single-File Executable (Zero Installation Required) | [⬇️ Download Portable EXE](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/MYRAA-Portable-1.0.0.exe) |
-| **`MYRAA-v1.0.0-Windows-Universal-Portable.zip`** | Windows 10/11 | Universal Portable Package (Unzip & Run `START_SERVER.bat`) | [⬇️ Download Portable ZIP](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/MYRAA-v1.0.0-Windows-Universal-Portable.zip) |
-| **`MYRAA.apk`** | Android 8.0+ | Native Android Mobile Application Package | [⬇️ Download APK](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/MYRAA.apk) |
+| **`MYRAA-Setup-1.5.0.exe`** | Windows 10/11 | Full NSIS Windows Installer with Desktop Shortcut & Uninstaller | [⬇️ Download Setup EXE](https://github.com/agra-aarav15/MYRAA/releases/download/v1.5.0/MYRAA-Setup-1.5.0.exe) |
+| **`MYRAA-Portable-1.5.0.exe`** | Windows 10/11 | Standalone Single-File Executable (Zero Installation Required) | [⬇️ Download Portable EXE](https://github.com/agra-aarav15/MYRAA/releases/download/v1.5.0/MYRAA-Portable-1.5.0.exe) |
+| **`MYRAA-v1.5.0-Windows-Universal-Portable.zip`** | Windows 10/11 | Universal Portable Package (Unzip & Run `START_SERVER.bat`) | [⬇️ Download Portable ZIP](https://github.com/agra-aarav15/MYRAA/releases/download/v1.5.0/MYRAA-v1.5.0-Windows-Universal-Portable.zip) |
+| **`MYRAA.apk`** (v1.0.0 asset) | Android 8.0+ | Native Android Mobile Application Package | [⬇️ Download APK](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/MYRAA.apk) |
 
 ---
 
@@ -56,14 +56,14 @@ Direct release packages for Windows and Android are available on [GitHub Release
 ## 🚀 Quick Start Guide
 
 ### 🪟 Windows (Recommended)
-1. **Option 1 (Installer):** Download and run [`MYRAA-Setup-1.0.0.exe`](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/MYRAA-Setup-1.0.0.exe).
-2. **Option 2 (Standalone Portable):** Download [`MYRAA-Portable-1.0.0.exe`](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/MYRAA-Portable-1.0.0.exe) and double-click to launch immediately.
-3. **Option 3 (Portable ZIP):** Download and extract [`MYRAA-v1.0.0-Windows-Universal-Portable.zip`](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/MYRAA-v1.0.0-Windows-Universal-Portable.zip), then double-click `START_SERVER.bat`.
+1. **Option 1 (Installer):** Download and run [`MYRAA-Setup-1.5.0.exe`](https://github.com/agra-aarav15/MYRAA/releases/download/v1.5.0/MYRAA-Setup-1.5.0.exe).
+2. **Option 2 (Standalone Portable):** Download [`MYRAA-Portable-1.5.0.exe`](https://github.com/agra-aarav15/MYRAA/releases/download/v1.5.0/MYRAA-Portable-1.5.0.exe) and double-click to launch immediately.
+3. **Option 3 (Portable ZIP):** Download and extract [`MYRAA-v1.5.0-Windows-Universal-Portable.zip`](https://github.com/agra-aarav15/MYRAA/releases/download/v1.5.0/MYRAA-v1.5.0-Windows-Universal-Portable.zip), then double-click `START_SERVER.bat`.
 
 ---
 
 ### 📱 Android & Mobile Phones
-1. Download and install [`MYRAA.apk`](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/MYRAA.apk) on your Android device.
+1. Download and install [`MYRAA.apk`](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/MYRAA.apk) (a v1.0.0 release asset) on your Android device.
 2. Alternatively, open `http://<YOUR_PC_IP>:3000` in your mobile browser while connected to the same Wi-Fi network.
 
 ---
@@ -111,7 +111,7 @@ Direct release packages for Windows and Android are available on [GitHub Release
 The Evelyn character model (`model.pmx`) and its textures are too large for the git
 history, so they ship as a release asset instead:
 
-**Download:** [myraa-evelyn-character.zip](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/myraa-evelyn-character.zip) (9 MB)
+**Download:** [myraa-evelyn-character.zip](https://github.com/agra-aarav15/MYRAA/releases/download/v1.0.0/myraa-evelyn-character.zip) (v1.0.0 release asset, 9 MB)
 
 Unzip it so the tree looks like this, then start MYRAA as usual:
 
